@@ -5,6 +5,7 @@ from dotenv import load_dotenv
 from groq import Groq
 from langchain_community.retrievers import TFIDFRetriever
 from langchain_core.documents import Document
+from langchain_core.embeddings import Embeddings
 from langchain_core.prompts import PromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.runnables import RunnablePassthrough
@@ -16,9 +17,21 @@ engine = create_engine(os.getenv('DATABASE_URL'))
 groq_client = Groq(api_key=os.getenv('GROQ_API_KEY'))
 
 # ── Embeddings (local, free, no API needed) ───────────────────────
+class DirectFastEmbed(Embeddings):
+    """Calls fastembed directly. langchain's FastEmbedEmbeddings wrongly rejects
+    fastembed 0.10+ (string compare: '0.10.0' < '0.2.0')."""
+    def __init__(self, model_name="BAAI/bge-small-en-v1.5"):
+        from fastembed import TextEmbedding
+        self.model = TextEmbedding(model_name=model_name)
+
+    def embed_documents(self, texts):
+        return [v.tolist() for v in self.model.embed(list(texts))]
+
+    def embed_query(self, text):
+        return next(iter(self.model.query_embed(text))).tolist()
+
 def get_embeddings():
-    from langchain_community.embeddings import FastEmbedEmbeddings
-    return FastEmbedEmbeddings()
+    return DirectFastEmbed()
 
 # ── Step 1: Load data ─────────────────────────────────────────────
 def load_data():
