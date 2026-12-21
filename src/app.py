@@ -10,8 +10,8 @@ for _k in ("DATABASE_URL", "GROQ_API_KEY"):
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from rag_pipeline import (
-    load_data, create_documents, build_vectorstore,
-    load_vectorstore, build_rag_chain, nl_to_sql, run_sql
+    load_data, create_documents, build_retriever, get_retriever_info,
+    build_rag_chain, nl_to_sql, run_sql
 )
 
 
@@ -19,11 +19,8 @@ from rag_pipeline import (
 def get_chain():
     sales, reps, mkt = load_data()
     docs = create_documents(sales, reps, mkt)
-    if os.path.exists("data/faiss_index"):
-        vs = load_vectorstore()
-    else:
-        vs = build_vectorstore(docs)
-    return build_rag_chain(vs)
+    retriever = build_retriever(docs)
+    return build_rag_chain(retriever=retriever)
 
 # ── Page config ───────────────────────────────────────────────────
 st.set_page_config(
@@ -229,6 +226,7 @@ if submit and question:
                 answer = get_chain().invoke(question)
                 st.markdown("### 🤖 AI Insight")
                 st.success(answer)
+                st.caption(f"Retrieval: {get_retriever_info()}")
             except Exception as e:
                 st.error(f"Error: {str(e)}")
 

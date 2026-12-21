@@ -3,8 +3,7 @@ import pandas as pd
 from sqlalchemy import create_engine, text
 from dotenv import load_dotenv
 from groq import Groq
-from langchain_community.vectorstores import FAISS
-from langchain_community.embeddings import FastEmbedEmbeddings
+from langchain_community.retrievers import TFIDFRetriever
 from langchain_core.documents import Document
 from langchain_core.prompts import PromptTemplate
 from langchain_core.output_parsers import StrOutputParser
@@ -18,6 +17,7 @@ groq_client = Groq(api_key=os.getenv('GROQ_API_KEY'))
 
 # ── Embeddings (local, free, no API needed) ───────────────────────
 def get_embeddings():
+    from langchain_community.embeddings import FastEmbedEmbeddings
     return FastEmbedEmbeddings()
 
 # ── Step 1: Load data ─────────────────────────────────────────────
@@ -93,6 +93,7 @@ def create_documents(sales, reps, mkt):
 def build_vectorstore(docs):
     print("Building embeddings...")
     embeddings = get_embeddings()
+    from langchain_community.vectorstores import FAISS
     vectorstore = FAISS.from_documents(docs, embeddings)
     vectorstore.save_local("data/faiss_index")
     print(f"Vector store built with {len(docs)} documents")
@@ -100,6 +101,7 @@ def build_vectorstore(docs):
 
 def load_vectorstore():
     embeddings = get_embeddings()
+    from langchain_community.vectorstores import FAISS
     return FAISS.load_local(
         "data/faiss_index",
         embeddings,
@@ -107,14 +109,30 @@ def load_vectorstore():
     )
 
 # ── Step 4: RAG Chain using Groq ─────────────────────────────────
-def build_rag_chain(vectorstore):
+def build_retriever(docs, k=5):
+    """Try embeddings (FAISS + fastembed, in memory). If that fails, fall back to TF-IDF."""
+    global RETRIEVER_INFO
+    try:
+        from langchain_community.vectorstores import FAISS
+        vs = FAISS.from_documents(docs, get_embeddings())
+        RETRIEVER_INFO = "embeddings (FAISS + fastembed)"
+        return vs.as_retriever(search_kwargs={"k": k})
+    except Exception as e:
+        RETRIEVER_INFO = f"TF-IDF fallback, embeddings failed: {type(e).__name__}: {e}"
+        print(RETRIEVER_INFO)
+        return TFIDFRetriever.from_documents(docs, k=k)
+
+RETRIEVER_INFO = ""
+
+def build_rag_chain(vectorstore=None, retriever=None):
     llm = ChatGroq(
         model="openai/gpt-oss-20b",
         api_key=os.getenv('GROQ_API_KEY'),
         temperature=0.1
     )
 
-    retriever = vectorstore.as_retriever(search_kwargs={"k": 5})
+    if retriever is None:
+        retriever = vectorstore.as_retriever(search_kwargs={"k": 5})
 
     prompt = PromptTemplate.from_template("""
     You are a pharma sales analytics assistant for PharmaIQ.
@@ -239,3 +257,6 @@ if __name__ == '__main__':
 
         else:
             print("Invalid mode. Type 'rag', 'sql', or 'quit'\n")
+
+def get_retriever_info():
+    return RETRIEVER_INFO
