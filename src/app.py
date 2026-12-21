@@ -1,9 +1,29 @@
-import streamlit as st
-import requests
-import pandas as pd
 import os
+import sys
+import streamlit as st
+import pandas as pd
 
-API_URL = os.getenv("API_URL", "http://localhost:8000")
+# Streamlit Cloud: copy Secrets into env vars BEFORE importing rag_pipeline
+for _k in ("DATABASE_URL", "GROQ_API_KEY"):
+    if _k in st.secrets and not os.getenv(_k):
+        os.environ[_k] = st.secrets[_k]
+
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+from rag_pipeline import (
+    load_data, create_documents, build_vectorstore,
+    load_vectorstore, build_rag_chain, nl_to_sql, run_sql
+)
+
+
+@st.cache_resource(show_spinner="Loading data & building index (first run only)...")
+def get_chain():
+    sales, reps, mkt = load_data()
+    docs = create_documents(sales, reps, mkt)
+    if os.path.exists("data/faiss_index"):
+        vs = load_vectorstore()
+    else:
+        vs = build_vectorstore(docs)
+    return build_rag_chain(vs)
 
 # ── Page config ───────────────────────────────────────────────────
 st.set_page_config(
@@ -206,32 +226,26 @@ if submit and question:
     if "RAG" in mode:
         with st.spinner("Thinking..."):
             try:
-                response = requests.post(
-                    f"{API_URL}/rag",
-                    json={"question": question}
-                )
-                data = response.json()
+                answer = get_chain().invoke(question)
                 st.markdown("### 🤖 AI Insight")
-                st.success(data['answer'])
+                st.success(answer)
             except Exception as e:
                 st.error(f"Error: {str(e)}")
 
     else:
         with st.spinner("Generating SQL and querying database..."):
             try:
-                response = requests.post(
-                    f"{API_URL}/sql",
-                    json={"question": question}
-                )
-                data = response.json()
+                sql = nl_to_sql(question)
+                df = run_sql(sql)
 
                 st.markdown("### 📊 Query Results")
 
                 with st.expander("Generated SQL"):
-                    st.code(data['sql'], language='sql')
+                    st.code(sql, language='sql')
 
-                if data['results']:
-                    df = pd.DataFrame(data['results'])
+                if "Error" in df.columns:
+                    st.error(df["Error"].iloc[0])
+                elif len(df):
                     st.dataframe(df, use_container_width=True)
                     st.caption(f"✅ {len(df)} rows returned")
                 else:
